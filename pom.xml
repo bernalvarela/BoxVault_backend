@@ -235,7 +235,7 @@
 		  CPU. Binaries linked with the glibc of the build container (Oracle Linux 9) are
 		  stamped as needing x86-64-v2 and fail to start on older CPUs / generic VM CPU
 		  models with "CPU ISA level is lower than required".
-		  Requires the GraalVM musl toolchain (ghcr.io/graalvm/native-image-community:25-muslib).
+		  Requires the GraalVM musl toolchain (ghcr.io/graalvm/native-image-community:25i6-muslib).
 		-->
 		<!--
 		  Compilación rápida, para integración continua.

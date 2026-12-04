@@ -90,6 +90,9 @@ jobs:
       - name: Set up GraalVM
         uses: graalvm/setup-graalvm@v1
         with:
+          # Floating: newest GraalVM 25 innovation release (graal-25.x tags). With only
+          # java-version '25' the action sees just the old jdk-25.0.x tags (25.0.2).
+          version: '25i-latest'
           java-version: '25'
           distribution: 'graalvm-community'
           native-image-musl: 'true'

@@ -9,7 +9,9 @@
 # Dockerfile.jvm keeps the classic JVM image as a fallback.
 
 # ---- build stage: GraalVM JDK 25 with native-image and the musl toolchain ----------
-FROM ghcr.io/graalvm/native-image-community:25-muslib AS build
+# GraalVM 25 innovation release 6. There is no floating tag for the newest innovation
+# release ("25-muslib" stays on 25.0.2, "muslib" is an old Java 21 image): bump 25iN by hand.
+FROM ghcr.io/graalvm/native-image-community:25i6-muslib AS build
 WORKDIR /src
 
 # Resolve dependencies first so they are cached between source changes
