@@ -11,6 +11,7 @@ import com.storagemanager.storage_management.dto.FilingDriftDTO;
 import com.storagemanager.storage_management.service.FilingDriftService;
 import com.storagemanager.storage_management.service.Modelo303FileService;
 import com.storagemanager.storage_management.service.Modelo303PresentationService;
+import com.storagemanager.storage_management.service.Modelo303RegisterService;
 import com.storagemanager.storage_management.service.TaxFilingService;
 import com.storagemanager.storage_management.service.TaxService;
 import jakarta.validation.Valid;
@@ -43,6 +44,7 @@ public class TaxController {
     private final Modelo303FileService modelo303FileService;
     private final Modelo303PresentationService modelo303PresentationService;
     private final FilingDriftService filingDriftService;
+    private final Modelo303RegisterService modelo303RegisterService;
 
     private static int yearOrCurrent(Integer year) {
         return year != null ? year : Year.now().getValue();
@@ -156,6 +158,17 @@ public class TaxController {
     public ResponseEntity<Modelo303PresentationService.Presentation> presentModelo303(
             @Valid @RequestBody Modelo303PresentationRequest request) {
         return new ResponseEntity<>(modelo303PresentationService.present(request), HttpStatus.CREATED);
+    }
+
+    /**
+     * Recalcula la foto de un 303 reconstruido desde un pago a la AEAT: el informe
+     * de la comunidad de bienes con los datos de hoy. Lo ingresado no cambia.
+     */
+    @PreAuthorize("@access.can('IMPUESTOS','ADMINISTRAR')")
+    @PostMapping("/filings/{id}/snapshot")
+    public ResponseEntity<TaxFilingDTO> refreshFilingSnapshot(@PathVariable Long id) {
+        modelo303RegisterService.refreshSnapshot(id);
+        return ResponseEntity.ok(taxFilingService.getFilingDtoById(id));
     }
 
     @PreAuthorize("@access.can('IMPUESTOS','ADMINISTRAR')")

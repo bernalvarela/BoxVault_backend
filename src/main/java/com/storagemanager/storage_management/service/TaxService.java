@@ -201,6 +201,17 @@ public class TaxService {
         return entities.isEmpty() ? null : entities.get(0);
     }
 
+    /**
+     * Who files the 303 when a filing names nobody: the same comunidad de bienes the
+     * file is generated for and the quarter view opens with. Null if there is none,
+     * and then every VAT-bearing unit counts.
+     */
+    public Long modelo303DeclarantId(Long ownerId) {
+        if (ownerId != null) return ownerId;
+        Owner entity = defaultEntity();
+        return entity == null ? null : entity.getId();
+    }
+
     // ------------------------------------------------------------------
     // Modelo 303
     // ------------------------------------------------------------------

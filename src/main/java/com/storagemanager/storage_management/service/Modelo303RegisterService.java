@@ -1,6 +1,8 @@
 package com.storagemanager.storage_management.service;
 
 import com.storagemanager.storage_management.dto.Modelo303DTO;
+import com.storagemanager.storage_management.exception.BadRequestException;
+import com.storagemanager.storage_management.exception.ResourceNotFoundException;
 import com.storagemanager.storage_management.model.Expense;
 import com.storagemanager.storage_management.model.TaxFiling;
 import com.storagemanager.storage_management.model.enums.ExpenseCategory;
@@ -60,6 +62,10 @@ public class Modelo303RegisterService {
     /** El NRC (justificante del ingreso) tal como viene en la descripción del gasto. */
     private static final Pattern NRC = Pattern.compile("NRC\\s+([A-Za-z0-9]+)");
 
+    /** La frase de las notas con la cuota calculada, para cambiarla al recalcular. */
+    private static final Pattern COMPUTED_SENTENCE =
+            Pattern.compile("La aplicación calcula para este trimestre una cuota de [0-9.-]+ EUR sobre una base de [0-9.-]+ EUR\\.");
+
     private final ExpenseRepository expenseRepository;
     private final TaxFilingRepository taxFilingRepository;
     private final TaxFilingDocumentRepository filingDocumentRepository;
@@ -114,9 +120,10 @@ public class Modelo303RegisterService {
 
         // Un informe por año: la misma cuenta vale para los cuatro trimestres.
         Map<Integer, Modelo303DTO> reportsByYear = new HashMap<>();
+        Long declarantId = taxService.modelo303DeclarantId(null);
         int registered = 0;
         for (Payment payment : byPeriod.values()) {
-            Modelo303DTO report = reportsByYear.computeIfAbsent(payment.year(), y -> taxService.modelo303(y, null));
+            Modelo303DTO report = reportsByYear.computeIfAbsent(payment.year(), y -> taxService.modelo303(y, declarantId));
             TaxFiling filing = existing.stream()
                     .filter(f -> payment.year() == f.getYear() && Integer.valueOf(payment.quarter()).equals(f.getQuarter()))
                     .findFirst()
@@ -178,9 +185,45 @@ public class Modelo303RegisterService {
                 + nrcOf(expense).map(nrc -> " (NRC " + nrc + ")").orElse(""));
         filing.setSnapshot(toJson(report));
         filing.setNotes("Reconstruida desde el pago a la AEAT del " + expense.getExpenseDate()
-                + " (gasto #" + expense.getId() + "). La aplicación calcula para este trimestre una cuota de "
+                + " (gasto #" + expense.getId() + "). " + computedSentence(q));
+    }
+
+    /**
+     * Vuelve a sacar la foto de una declaración reconstruida desde un pago: el
+     * informe de la comunidad de bienes que presenta el 303 con los datos de hoy, y
+     * la cuota que citan sus notas. Lo ingresado, la fecha y los justificantes no
+     * se tocan. Las reconstruidas no tienen una foto de verdad del día en que se
+     * presentaron (se sacó al reconstruirlas, y con todas las unidades con IVA), así
+     * que la de hoy no borra nada que valga; las presentadas desde la aplicación sí
+     * la tienen y no se recalculan.
+     */
+    @Transactional
+    public TaxFiling refreshSnapshot(Long filingId) {
+        TaxFiling filing = taxFilingRepository.findById(filingId)
+                .orElseThrow(() -> new ResourceNotFoundException("Tax filing not found with id: " + filingId));
+        if (filing.getModel() != TaxModel.MODELO_303 || filing.getQuarter() == null || filing.getYear() == null) {
+            throw new BadRequestException("Sólo se recalcula la foto de un Modelo 303 trimestral");
+        }
+        if (filing.getExpenseId() == null) {
+            throw new BadRequestException("Esta declaración no se reconstruyó desde un pago a la AEAT: "
+                    + "su foto es la del día en que se presentó y no se recalcula");
+        }
+        Modelo303DTO report = taxService.modelo303(filing.getYear(), taxService.modelo303DeclarantId(filing.getOwnerId()));
+        Modelo303DTO.Quarter q = report.getQuarters().get(filing.getQuarter() - 1);
+        filing.setSnapshot(toJson(report));
+        String notes = filing.getNotes();
+        if (notes != null && COMPUTED_SENTENCE.matcher(notes).find()) {
+            filing.setNotes(COMPUTED_SENTENCE.matcher(notes).replaceFirst(Matcher.quoteReplacement(computedSentence(q))));
+        }
+        log.info("Foto del Modelo 303 {}T {} recalculada: resultado {} EUR",
+                filing.getQuarter(), filing.getYear(), money(q.getResultVat()));
+        return taxFilingRepository.save(filing);
+    }
+
+    private static String computedSentence(Modelo303DTO.Quarter q) {
+        return "La aplicación calcula para este trimestre una cuota de "
                 + money(q.getCollectedVat()).toPlainString() + " EUR sobre una base de "
-                + money(q.getCollectedBase()).toPlainString() + " EUR.");
+                + money(q.getCollectedBase()).toPlainString() + " EUR.";
     }
 
     private static Optional<String> nrcOf(Expense expense) {

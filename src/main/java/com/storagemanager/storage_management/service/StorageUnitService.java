@@ -9,6 +9,7 @@ import com.storagemanager.storage_management.exception.ResourceNotFoundException
 import com.storagemanager.storage_management.model.Client;
 import com.storagemanager.storage_management.model.ContractTemplate;
 import com.storagemanager.storage_management.model.StorageUnit;
+import com.storagemanager.storage_management.model.RentalAgreement;
 import com.storagemanager.storage_management.model.UnitPriceHistory;
 import com.storagemanager.storage_management.model.enums.RentalStatus;
 import com.storagemanager.storage_management.model.enums.UnitKind;
@@ -29,6 +30,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
 
@@ -260,19 +263,13 @@ public class StorageUnitService {
         StorageUnit unit = getUnitById(id);
         boolean vat = unit.isVatApplicable();
 
-        List<UnitHistoryDTO.PriceEntry> prices = unitPriceHistoryRepository
-                .findByStorageUnitIdOrderByEffectiveFromAscIdAsc(id).stream()
-                .map(h -> UnitHistoryDTO.PriceEntry.builder()
-                        .effectiveFrom(h.getEffectiveFrom())
-                        .monthlyPrice(h.getMonthlyPrice())
-                        .monthlyPriceWithoutVat(VatUtils.calculateBaseWithoutVat(h.getMonthlyPrice(), vat))
-                        .monthlyPriceVatAmount(VatUtils.calculateVatAmount(h.getMonthlyPrice(), vat))
-                        .notes(h.getNotes())
-                        .build())
-                .toList();
+        List<RentalAgreement> agreements =
+                rentalAgreementRepository.findByStorageUnitId(id);
+        List<UnitHistoryDTO.PriceEntry> prices = agreements.isEmpty()
+                ? catalogPriceHistory(id, vat)
+                : contractPriceHistory(agreements, vat);
 
-        List<UnitHistoryDTO.RentalEntry> rentals = rentalAgreementRepository
-                .findByStorageUnitId(id).stream()
+        List<UnitHistoryDTO.RentalEntry> rentals = agreements.stream()
                 .sorted((a, b) -> b.getStartDate().compareTo(a.getStartDate()))
                 .map(r -> UnitHistoryDTO.RentalEntry.builder()
                         .rentalId(r.getId())
@@ -303,6 +300,49 @@ public class StorageUnitService {
                 .netResult(totalRevenue.subtract(totalExpenses))
                 .priceHistory(prices)
                 .rentalHistory(rentals)
+                .build();
+    }
+
+    /**
+     * La evolución del precio de verdad: la renta pactada en cada contrato, por
+     * fecha de inicio, apuntando sólo los cambios. El precio de catálogo de la
+     * unidad no sirve para esto: sólo se registra al editar la ficha, con la fecha
+     * de la edición, y no tiene por qué coincidir con lo que se firmó.
+     */
+    private static List<UnitHistoryDTO.PriceEntry> contractPriceHistory(
+            List<RentalAgreement> agreements, boolean vat) {
+        List<UnitHistoryDTO.PriceEntry> prices = new ArrayList<>();
+        java.math.BigDecimal last = null;
+        for (var r : agreements.stream()
+                .filter(r -> r.getStartDate() != null && r.getMonthlyRent() != null)
+                .sorted(Comparator
+                        .comparing(RentalAgreement::getStartDate)
+                        .thenComparing(RentalAgreement::getId))
+                .toList()) {
+            java.math.BigDecimal rent = r.getMonthlyRent();
+            if (last != null && last.compareTo(rent) == 0) continue;
+            String change = last == null ? "Precio inicial" : rent.compareTo(last) > 0 ? "Subida" : "Bajada";
+            String note = r.getAgreementNumber() == null ? change : change + " · " + r.getAgreementNumber();
+            prices.add(priceEntry(r.getStartDate(), rent, note, vat));
+            last = rent;
+        }
+        return prices;
+    }
+
+    /** Sin contratos, lo único que hay es el precio de catálogo de la ficha. */
+    private List<UnitHistoryDTO.PriceEntry> catalogPriceHistory(Long unitId, boolean vat) {
+        return unitPriceHistoryRepository.findByStorageUnitIdOrderByEffectiveFromAscIdAsc(unitId).stream()
+                .map(h -> priceEntry(h.getEffectiveFrom(), h.getMonthlyPrice(), h.getNotes(), vat))
+                .toList();
+    }
+
+    private static UnitHistoryDTO.PriceEntry priceEntry(LocalDate from, java.math.BigDecimal price, String notes, boolean vat) {
+        return UnitHistoryDTO.PriceEntry.builder()
+                .effectiveFrom(from)
+                .monthlyPrice(price)
+                .monthlyPriceWithoutVat(VatUtils.calculateBaseWithoutVat(price, vat))
+                .monthlyPriceVatAmount(VatUtils.calculateVatAmount(price, vat))
+                .notes(notes)
                 .build();
     }
 

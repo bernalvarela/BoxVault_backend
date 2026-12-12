@@ -131,8 +131,11 @@ public class TaxFilingService {
      */
     private BigDecimal computedAmount(TaxFiling f, Map<String, Modelo303DTO> reports) {
         if (f.getModel() != TaxModel.MODELO_303 || f.getQuarter() == null || f.getYear() == null) return null;
-        Modelo303DTO report = reports.computeIfAbsent(f.getYear() + "|" + f.getOwnerId(),
-                key -> taxService.modelo303(f.getYear(), f.getOwnerId()));
+        // Sin declarante guardado, el de siempre: la comunidad de bienes que presenta
+        // el 303. Con null entrarían también las unidades con IVA que no son suyas.
+        Long declarantId = taxService.modelo303DeclarantId(f.getOwnerId());
+        Modelo303DTO report = reports.computeIfAbsent(f.getYear() + "|" + declarantId,
+                key -> taxService.modelo303(f.getYear(), declarantId));
         Modelo303DTO.Quarter q = report.getQuarters().get(f.getQuarter() - 1);
         return q.getResultVat() != null ? q.getResultVat() : q.getCollectedVat();
     }
