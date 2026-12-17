@@ -1,6 +1,7 @@
 package com.storagemanager.storage_management.service;
 
 import com.storagemanager.storage_management.dto.Modelo303DTO;
+import com.storagemanager.storage_management.dto.RectificationRequest;
 import com.storagemanager.storage_management.dto.TaxFilingDTO;
 import com.storagemanager.storage_management.dto.TaxFilingRequest;
 import com.storagemanager.storage_management.exception.BadRequestException;
@@ -14,7 +15,10 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import tools.jackson.databind.ObjectMapper;
+
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.math.RoundingMode;
 import java.util.HashMap;
 import java.util.List;
@@ -29,6 +33,7 @@ public class TaxFilingService {
     private final OwnerRepository ownerRepository;
     private final TaxFilingDocumentService filingDocuments;
     private final TaxService taxService;
+    private final ObjectMapper objectMapper;
 
     /** Filings, newest first, optionally restricted to a model and / or a year. */
     public List<TaxFilingDTO> getFilings(TaxModel model, Integer year) {
@@ -90,6 +95,80 @@ public class TaxFilingService {
         taxFilingRepository.delete(filing);
     }
 
+    /**
+     * Anota que se presentó la autoliquidación rectificativa de un 303, hecha fuera
+     * de la aplicación. Lo declarado pasa a ser el resultado de la rectificativa (por
+     * defecto, el que sale hoy) y la foto guardada, el informe de hoy: es lo que se
+     * acaba de presentar. Lo ingresado en su día no cambia; la devolución o el
+     * ingreso de la diferencia son otro movimiento.
+     */
+    @Transactional
+    public TaxFilingDTO markRectified(Long id, RectificationRequest request) {
+        TaxFiling filing = quarterly303(id);
+        Long declarantId = taxService.modelo303DeclarantId(filing.getOwnerId());
+        Modelo303DTO report = taxService.modelo303(filing.getYear(), declarantId);
+        Modelo303DTO.Quarter q = report.getQuarters().get(filing.getQuarter() - 1);
+        BigDecimal amount = request != null && request.getAmount() != null
+                ? request.getAmount()
+                : (q.getResultVat() != null ? q.getResultVat() : q.getCollectedVat());
+        LocalDate date = request != null && request.getDate() != null ? request.getDate() : LocalDate.now();
+
+        filing.setRectifiedOn(date);
+        filing.setRectifiedAmount(amount.setScale(2, RoundingMode.HALF_UP));
+        filing.setSnapshot(toJson(report));
+        filing.setDifferenceDismissedOn(null);
+        filing.setDismissedSnapshot(null);
+        filing.setNotes(appendNote(filing.getNotes(), "Rectificativa presentada el " + date + ": resultado "
+                + filing.getRectifiedAmount().toPlainString() + " EUR."));
+        return toDto(taxFilingRepository.save(filing));
+    }
+
+    /**
+     * Deja constancia de que la diferencia de un 303 no se va a corregir (no
+     * compensa la rectificativa). Lo presentado no se toca; se guarda aparte el
+     * informe de hoy para que la vigilancia sólo vuelva a avisar si los datos cambian.
+     */
+    @Transactional
+    public TaxFilingDTO dismissDifference(Long id) {
+        TaxFiling filing = quarterly303(id);
+        Modelo303DTO report = taxService.modelo303(filing.getYear(),
+                taxService.modelo303DeclarantId(filing.getOwnerId()));
+        LocalDate today = LocalDate.now();
+        filing.setDifferenceDismissedOn(today);
+        filing.setDismissedSnapshot(toJson(report));
+        filing.setNotes(appendNote(filing.getNotes(), "Diferencia descartada el " + today + ": no se rectifica."));
+        return toDto(taxFilingRepository.save(filing));
+    }
+
+    /** Vuelve a dar por pendiente una diferencia descartada. */
+    @Transactional
+    public TaxFilingDTO reopenDifference(Long id) {
+        TaxFiling filing = quarterly303(id);
+        filing.setDifferenceDismissedOn(null);
+        filing.setDismissedSnapshot(null);
+        return toDto(taxFilingRepository.save(filing));
+    }
+
+    private TaxFiling quarterly303(Long id) {
+        TaxFiling filing = getFilingById(id);
+        if (filing.getModel() != TaxModel.MODELO_303 || filing.getQuarter() == null || filing.getYear() == null) {
+            throw new BadRequestException("Sólo se aplica a un Modelo 303 trimestral");
+        }
+        return filing;
+    }
+
+    private static String appendNote(String notes, String line) {
+        return notes == null || notes.isBlank() ? line : notes + " " + line;
+    }
+
+    private String toJson(Object report) {
+        try {
+            return objectMapper.writeValueAsString(report);
+        } catch (tools.jackson.core.JacksonException e) {
+            throw new IllegalStateException("No se pudo guardar el informe del 303", e);
+        }
+    }
+
     private TaxFilingDTO toDto(TaxFiling f) {
         return toDto(f, new HashMap<>());
     }
@@ -101,11 +180,16 @@ public class TaxFilingService {
      */
     private TaxFilingDTO toDto(TaxFiling f, Map<String, Modelo303DTO> reports) {
         BigDecimal computed = computedAmount(f, reports);
-        BigDecimal difference = computed == null || f.getAmount() == null
+        // Lo declarado: tras una rectificativa, su resultado; si no, lo ingresado.
+        BigDecimal declared = f.getRectifiedAmount() != null ? f.getRectifiedAmount() : f.getAmount();
+        BigDecimal difference = computed == null || declared == null
                 ? null
-                : f.getAmount().subtract(computed);
+                : declared.subtract(computed);
         return TaxFilingDTO.builder()
                 .expenseId(f.getExpenseId())
+                .rectifiedOn(f.getRectifiedOn())
+                .rectifiedAmount(f.getRectifiedAmount())
+                .differenceDismissedOn(f.getDifferenceDismissedOn())
                 .computedAmount(computed)
                 .difference(difference)
                 .id(f.getId())

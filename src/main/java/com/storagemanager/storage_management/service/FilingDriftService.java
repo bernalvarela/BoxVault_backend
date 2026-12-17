@@ -93,7 +93,10 @@ public class FilingDriftService {
     // --- Modelo 303: las cifras del trimestre presentado ---------------------
 
     private List<FilingDriftDTO.Change> compare303(TaxFiling filing, Map<String, Object> cache) {
-        Modelo303DTO filed = objectMapper.readValue(filing.getSnapshot(), Modelo303DTO.class);
+        // Con la diferencia descartada, lo que se aceptó: sólo avisa si cambia otra vez.
+        String accepted = filing.getDismissedSnapshot() != null && !filing.getDismissedSnapshot().isBlank()
+                ? filing.getDismissedSnapshot() : filing.getSnapshot();
+        Modelo303DTO filed = objectMapper.readValue(accepted, Modelo303DTO.class);
         Integer quarter = filing.getQuarter();
         if (quarter == null) return List.of();
         Long ownerId = filed.getOwnerId();

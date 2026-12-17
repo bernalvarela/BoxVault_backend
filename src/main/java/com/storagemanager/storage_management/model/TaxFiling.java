@@ -68,6 +68,33 @@ public class TaxFiling {
     @Column(name = "expense_id")
     private Long expenseId;
 
+    /**
+     * Modelo 303: el día en que se presentó la autoliquidación rectificativa de este
+     * trimestre, si se presentó. Desde entonces lo declarado es {@link #rectifiedAmount}
+     * y {@link #snapshot} guarda las cifras de la rectificativa.
+     */
+    @Column(name = "rectified_on")
+    private LocalDate rectifiedOn;
+
+    /** El resultado que declaró la rectificativa (lo que el trimestre debía haber ingresado). */
+    @Column(name = "rectified_amount", precision = 12, scale = 2)
+    private BigDecimal rectifiedAmount;
+
+    /**
+     * El día en que se decidió no corregir la diferencia entre lo declarado y lo que
+     * sale de los datos (por ejemplo, porque el importe no compensa la rectificativa).
+     */
+    @Column(name = "difference_dismissed_on")
+    private LocalDate differenceDismissedOn;
+
+    /**
+     * El informe que se aceptó al descartar la diferencia. Lo presentado sigue en
+     * {@link #snapshot}; la vigilancia de lo declarado compara con éste, para avisar
+     * sólo si los datos vuelven a cambiar.
+     */
+    @Column(name = "dismissed_snapshot", columnDefinition = "TEXT")
+    private String dismissedSnapshot;
+
     @Column(length = 255)
     private String description;
 

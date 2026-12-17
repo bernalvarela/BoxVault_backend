@@ -4,6 +4,7 @@ import com.storagemanager.storage_management.dto.IrpfReportDTO;
 import com.storagemanager.storage_management.dto.Modelo184DTO;
 import com.storagemanager.storage_management.dto.Modelo303DTO;
 import com.storagemanager.storage_management.dto.Modelo303PresentationRequest;
+import com.storagemanager.storage_management.dto.RectificationRequest;
 import com.storagemanager.storage_management.dto.TaxFilingDTO;
 import com.storagemanager.storage_management.dto.TaxFilingRequest;
 import com.storagemanager.storage_management.model.enums.TaxModel;
@@ -169,6 +170,27 @@ public class TaxController {
     public ResponseEntity<TaxFilingDTO> refreshFilingSnapshot(@PathVariable Long id) {
         modelo303RegisterService.refreshSnapshot(id);
         return ResponseEntity.ok(taxFilingService.getFilingDtoById(id));
+    }
+
+    /** Anota la rectificativa de un 303 presentada fuera de la aplicación. */
+    @PreAuthorize("@access.can('IMPUESTOS','ESCRIBIR')")
+    @PostMapping("/filings/{id}/rectification")
+    public ResponseEntity<TaxFilingDTO> markRectified(@PathVariable Long id,
+                                                      @RequestBody(required = false) RectificationRequest request) {
+        return ResponseEntity.ok(taxFilingService.markRectified(id, request));
+    }
+
+    /** Deja la diferencia de un 303 sin corregir, a sabiendas. */
+    @PreAuthorize("@access.can('IMPUESTOS','ESCRIBIR')")
+    @PostMapping("/filings/{id}/dismissal")
+    public ResponseEntity<TaxFilingDTO> dismissDifference(@PathVariable Long id) {
+        return ResponseEntity.ok(taxFilingService.dismissDifference(id));
+    }
+
+    @PreAuthorize("@access.can('IMPUESTOS','ESCRIBIR')")
+    @DeleteMapping("/filings/{id}/dismissal")
+    public ResponseEntity<TaxFilingDTO> reopenDifference(@PathVariable Long id) {
+        return ResponseEntity.ok(taxFilingService.reopenDifference(id));
     }
 
     @PreAuthorize("@access.can('IMPUESTOS','ADMINISTRAR')")
